@@ -31,4 +31,8 @@ go.work.sum
 
 # Editor/IDE
 # .idea/
-# .vscode/
+.vscode/
+.claude/
+
+# Build output
+dist/
