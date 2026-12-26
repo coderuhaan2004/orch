@@ -2,6 +2,12 @@ module llama
 
 go 1.27.4
 
-require device v0.0.0
+require (
+	device v0.0.0
+	proc v0.0.0
+)
 
-replace device => ../device
+replace (
+	device => ../device
+	proc => ../proc
+)

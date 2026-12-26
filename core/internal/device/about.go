@@ -6,20 +6,21 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
+
+	"proc"
 )
 
 const MiB = 1024 * 1024
 
 // Individual GPU (or the CPU, when the machine has no GPU)
 type Device struct {
-	Name     string `json:"name"`      
-	Desc     string `json:"desc"`      
+	Name     string `json:"name"`
+	Desc     string `json:"desc"`
 	MemTotal uint64 `json:"mem_total"` // in bytes
 	MemFree  uint64 `json:"mem_free"`  // in bytes
 }
@@ -77,7 +78,7 @@ func ListDevices(ctx context.Context, binDir string) ([]Device, error) {
 		}
 		return nil, nil
 	}
-	out, err := exec.CommandContext(ctx, filepath.Join(binDir, "llama-server"), "--list-devices").Output()
+	out, err := proc.Command(ctx, filepath.Join(binDir, "llama-server"), "--list-devices").Output()
 	if err != nil {
 		return nil, fmt.Errorf("llama-server --list-devices: %w", err)
 	}

@@ -5,13 +5,13 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 
 	"device"
+	"proc"
 )
 
 const repoURL = "https://github.com/ggml-org/llama.cpp"
@@ -118,7 +118,7 @@ func (b Build) Ensure(ctx context.Context) (string, error) {
 // LatestTag asks GitHub for the newest release tag ("b<number>").
 // It only lists tags, nothing is downloaded.
 func LatestTag(ctx context.Context) (string, error) {
-	out, err := exec.CommandContext(ctx, "git", "ls-remote", "--tags", "--refs", repoURL).Output()
+	out, err := proc.Command(ctx, "git", "ls-remote", "--tags", "--refs", repoURL).Output()
 	if err != nil {
 		return "", fmt.Errorf("list llama.cpp releases: %w", err)
 	}
@@ -165,7 +165,7 @@ func exe(name string) string {
 
 func (b Build) run(ctx context.Context, dir, bin string, args ...string) error {
 	fmt.Fprintf(b.Log, "$ %s %s\n", bin, strings.Join(args, " "))
-	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd := proc.Command(ctx, bin, args...)
 	cmd.Dir = dir
 	cmd.Stdout, cmd.Stderr = b.Log, b.Log
 	return cmd.Run()

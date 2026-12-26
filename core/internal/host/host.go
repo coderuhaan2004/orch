@@ -149,10 +149,11 @@ func (h *Host) Models() ([]Model, error) {
 	}
 	var list []Model
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".gguf") {
+		if !strings.HasSuffix(strings.ToLower(e.Name()), ".gguf") {
 			continue
 		}
-		if info, err := e.Info(); err == nil {
+		// os.Stat follows symlinks, so a linked model shows its real size.
+		if info, err := os.Stat(filepath.Join(h.cfg.ModelsDir, e.Name())); err == nil && info.Mode().IsRegular() {
 			list = append(list, Model{Name: e.Name(), Size: info.Size()})
 		}
 	}

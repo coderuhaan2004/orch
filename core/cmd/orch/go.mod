@@ -8,6 +8,7 @@ require (
 	device v0.0.0
 	host v0.0.0
 	llama v0.0.0
+	proc v0.0.0
 	worker v0.0.0
 )
 
@@ -17,5 +18,6 @@ replace (
 	device => ../../internal/device
 	host => ../../internal/host
 	llama => ../../internal/llama
+	proc => ../../internal/proc
 	worker => ../../internal/worker
 )

@@ -18,13 +18,14 @@ tmp=$(mktemp -d)
 chmod 0755 "$tmp" # apt reads local .deb files as its _apt user
 trap 'rm -rf "$tmp"' EXIT
 
+# --reinstall: replace an installed orch of the same version too.
 # Termux: the .deb, so apt also installs git, cmake, clang and make.
 case "${PREFIX:-}" in
 *com.termux*)
 	say "Termux: installing orch-android-arm64.deb"
 	curl -fsSL "$REL/orch-android-arm64.deb" -o "$tmp/orch.deb"
 	apt update
-	apt install -y "$tmp/orch.deb"
+	apt install -y --reinstall "$tmp/orch.deb"
 	say "Installed. Run: orch worker"
 	exit 0
 	;;
@@ -43,7 +44,7 @@ if [ "$os" = linux ] && command -v apt-get >/dev/null 2>&1; then
 	curl -fsSL "$REL/orch-linux-$arch.deb" -o "$tmp/orch.deb"
 	chmod 0644 "$tmp/orch.deb"
 	sudo_ apt-get update
-	sudo_ env DEBIAN_FRONTEND=noninteractive apt-get install -y "$tmp/orch.deb"
+	sudo_ env DEBIAN_FRONTEND=noninteractive apt-get install -y --reinstall "$tmp/orch.deb"
 	say "Installed. Run: orch daemon   (host)   or   orch worker   (worker)"
 	exit 0
 fi

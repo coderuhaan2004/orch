@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"device"
+	"proc"
 )
 
 // State is where the cluster is in its life.
@@ -172,7 +173,7 @@ func args(cfg Config, sel Selection, members []Member) []string {
 	a := []string{"-m", cfg.ModelPath, "--host", cfg.Host, "--port", strconv.Itoa(cfg.Port), "-ngl", "999"}
 
 	/*
-	--rpc 192.168.1.10:50052,192.168.1.11:50052
+		--rpc 192.168.1.10:50052,192.168.1.11:50052
 	*/
 	if len(members) > 0 {
 		addrs := make([]string, len(members))
@@ -214,7 +215,7 @@ func (c *Cluster) Start(ctx context.Context) error {
 		c.mu.Unlock()
 		return errors.New("cluster is already started")
 	}
-	cmd := exec.Command(filepath.Join(c.Config.BinDir, "llama-server"), args(c.Config, c.Selection, c.Members)...)
+	cmd := proc.Command(context.Background(), filepath.Join(c.Config.BinDir, "llama-server"), args(c.Config, c.Selection, c.Members)...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
 		c.state, c.err = StateError, err

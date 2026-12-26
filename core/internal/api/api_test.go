@@ -28,7 +28,9 @@ type fake struct {
 	startCtx context.Context
 }
 
-func (f *fake) Status() host.Status { return host.Status{Cluster: "home", LlamaTag: "b13719", Built: true} }
+func (f *fake) Status() host.Status {
+	return host.Status{Cluster: "home", LlamaTag: "b13719", Built: true}
+}
 func (f *fake) BuildLlama(ctx context.Context, tag, backend string) error {
 	<-f.release
 	return nil

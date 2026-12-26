@@ -4,8 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os/exec"
 	"path/filepath"
+
+	"proc"
 )
 
 // Benchmarks holds tokens/s on a small reference model
@@ -22,7 +23,7 @@ var benchArgs = []string{"-p", "128", "-n", "32", "-r", "2", "-o", "json"}
 // same device rpc-server would use.
 func RunBenchmark(ctx context.Context, binDir, model string) (Benchmarks, error) {
 	args := append([]string{"-m", model}, benchArgs...)
-	out, err := exec.CommandContext(ctx, filepath.Join(binDir, "llama-bench"), args...).Output()
+	out, err := proc.Command(ctx, filepath.Join(binDir, "llama-bench"), args...).Output()
 	if err != nil {
 		return Benchmarks{}, fmt.Errorf("llama-bench: %w", err)
 	}

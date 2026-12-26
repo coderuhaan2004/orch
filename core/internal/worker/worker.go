@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -14,6 +13,7 @@ import (
 
 	"device"
 	"llama"
+	"proc"
 )
 
 // Beacons are only a liveness signal once rpc-server is running, so they
@@ -211,7 +211,7 @@ func (w *Worker) runRPCServer(ctx context.Context, binDir string) error {
 	if w.cfg.Cache {
 		args = append(args, "--cache")
 	}
-	cmd := exec.CommandContext(ctx, filepath.Join(binDir, llama.RPCServer), args...)
+	cmd := proc.Command(ctx, filepath.Join(binDir, llama.RPCServer), args...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	return cmd.Run()
 }
