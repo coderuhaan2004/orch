@@ -48,6 +48,7 @@ Run "orch <command> -h" for its flags. Client commands use --api or $ORCH_API
 
 func main() {
 	log.SetFlags(0)
+	os.Args = fixArgs(os.Args)
 	if len(os.Args) < 2 {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
@@ -75,6 +76,20 @@ func main() {
 	if err != nil && !errors.Is(err, context.Canceled) {
 		log.Fatal("orch: ", err)
 	}
+}
+
+// fixArgs drops the program's own path when it shows up as the first
+// argument. On Android 10+, Termux starts programs through the system loader
+// ("/system/bin/linker64 /…/usr/bin/orch daemon"), and Go sees the loader's
+// arguments unchanged. A command never contains "/", so a first argument
+// that is a path to a file is that program path.
+func fixArgs(args []string) []string {
+	if len(args) > 1 && strings.Contains(args[1], "/") {
+		if fi, err := os.Stat(args[1]); err == nil && fi.Mode().IsRegular() {
+			return append([]string{args[1]}, args[2:]...)
+		}
+	}
+	return args
 }
 
 func runDaemon(ctx context.Context, args []string) error {

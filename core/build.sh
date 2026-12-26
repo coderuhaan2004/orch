@@ -4,9 +4,10 @@
 # compiler, because orch builds llama.cpp there for its own GPU.
 #
 #   ./build.sh                 all targets, into dist/
-#   ./build.sh linux/arm64     only some targets
+#   ./build.sh android/arm64   only some targets
 #
-# Phones (Termux) use linux/arm64: a static Linux binary runs there as is.
+# Phones (Termux) get their own android/arm64 build: the linux one assumes
+# standard Linux paths (/etc/resolv.conf, /tmp) that Android does not have.
 set -eu
 
 cd "$(dirname "$0")"
@@ -16,7 +17,7 @@ OUT=${OUT:-dist}
 if [ $# -gt 0 ]; then
 	TARGETS="$*"
 else
-	TARGETS="linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64"
+	TARGETS="linux/amd64 linux/arm64 android/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64"
 fi
 
 mkdir -p "$OUT"
