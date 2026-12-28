@@ -2,9 +2,11 @@ package proc
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -41,5 +43,27 @@ func TestCommandElsewhere(t *testing.T) {
 	out, err := cmd.Output()
 	if err != nil || string(out) != "ok\n" {
 		t.Fatalf("got %q %v", out, err)
+	}
+}
+
+func TestTail(t *testing.T) {
+	var tl Tail
+	if err := tl.Wrap(nil); err != nil {
+		t.Errorf("nil error must stay nil, got %v", err)
+	}
+	tl.Write([]byte("Cloning...\nfatal: Remote branch b0 not found\n"))
+	got := tl.Wrap(errors.New("exit status 128")).Error()
+	if got != "exit status 128:\nCloning...\nfatal: Remote branch b0 not found" {
+		t.Errorf("got %q", got)
+	}
+	// Long output keeps only the end, cut at a line start.
+	var long Tail
+	for i := 0; i < 500; i++ {
+		long.Write([]byte("compiling something.cpp\n"))
+	}
+	long.Write([]byte("error: boom\n"))
+	got = long.Wrap(errors.New("exit status 2")).Error()
+	if !strings.HasSuffix(got, "error: boom") || len(got) > tailSize+50 || !strings.Contains(got, ":\ncompiling something.cpp\n") {
+		t.Errorf("got %d bytes: %q…", len(got), got[:80])
 	}
 }

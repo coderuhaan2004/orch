@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -19,6 +20,8 @@ import (
 
 	"api"
 	"host"
+	"llama"
+	"proc"
 	"worker"
 )
 
@@ -33,7 +36,8 @@ Engine:
 
 Client (talks to the daemon):
   orch status                       host state and llama.cpp build
-  orch build [--tag T] [--backend B] build llama.cpp (default: latest release)
+  orch build [--tag T] [--backend B] [--bench]
+                                    build llama-server (default: llama.cpp b6613)
   orch workers                      list the workers that are visible
   orch models                       list the GGUF files
   orch create --model M --workers a,b [--local] [--ctx N] [--split x,y] [-- llama-server args]
@@ -96,14 +100,18 @@ func runDaemon(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("daemon", flag.ExitOnError)
 	cfg := host.Config{}
 	fs.StringVar(&cfg.Cluster, "cluster", "home", "cluster name, the same on every device")
-	fs.StringVar(&cfg.LlamaTag, "tag", "", `llama.cpp tag ("" = last built, else latest)`)
+	fs.StringVar(&cfg.LlamaTag, "tag", "", "llama.cpp tag (default: "+llama.DefaultTag+")")
 	fs.StringVar(&cfg.LlamaDir, "llama-dir", filepath.Join(dataDir(), "llama.cpp"), "where llama.cpp is built")
 	fs.StringVar(&cfg.Backend, "backend", "", `cpu | cuda | vulkan | metal ("" = from GPU drivers)`)
 	fs.StringVar(&cfg.ModelsDir, "models", filepath.Join(home(), "models"), "folder with GGUF files")
 	fs.StringVar(&cfg.ListenAddr, "discovery", ":7701", "UDP address for worker beacons")
 	fs.IntVar(&cfg.ServerPort, "port", 8080, "llama-server port")
 	listen := fs.String("listen", "127.0.0.1:7700", "HTTP API address")
+	logDir := fs.String("log-dir", "logs", "folder for orch-daemon.log")
 	fs.Parse(args)
+	if err := openLog(*logDir, "orch-daemon.log"); err != nil {
+		return err
+	}
 
 	h, err := host.New(cfg)
 	if err != nil {
@@ -131,13 +139,18 @@ func runWorker(ctx context.Context, args []string) error {
 	fs.StringVar(&cfg.Name, "name", hostname, "name shown to the host")
 	fs.StringVar(&cfg.LlamaDir, "llama-dir", filepath.Join(dataDir(), "llama.cpp"), "where llama.cpp is built")
 	fs.StringVar(&cfg.Backend, "backend", "", `cpu | cuda | vulkan | metal ("" = from GPU drivers)`)
+	fs.BoolVar(&cfg.BuildBench, "bench", false, "also build llama-bench, to benchmark for the split")
 	fs.StringVar(&cfg.HostAddr, "host", "255.255.255.255:7701", "where beacons go")
 	fs.IntVar(&cfg.RPCPort, "rpc-port", 50052, "rpc-server port")
 	maxMem := fs.Uint64("max-mem", 0, "MiB offered to the pool (0 = no limit)")
 	devices := fs.String("devices", "", "rpc-server devices, e.g. CUDA0,CUDA1 (default all)")
 	fs.IntVar(&cfg.Threads, "threads", 0, "rpc-server threads (0 = default)")
 	fs.BoolVar(&cfg.Cache, "cache", true, "rpc-server local tensor cache")
+	logDir := fs.String("log-dir", "logs", "folder for orch-worker.log")
 	fs.Parse(args)
+	if err := openLog(*logDir, "orch-worker.log"); err != nil {
+		return err
+	}
 
 	cfg.MaxMem = *maxMem * 1024 * 1024
 	if *devices != "" {
@@ -150,6 +163,25 @@ func runWorker(ctx context.Context, args []string) error {
 	cfg.ID = id
 	log.Printf("orch worker %s (%s): waiting for a host of cluster %q", cfg.Name, id, cfg.Cluster)
 	return worker.RunWorker(ctx, cfg)
+}
+
+// openLog sends orch's own messages, and the output of every program it
+// starts (git, cmake, rpc-server, llama-server), to the terminal and
+// to <dir>/<name>. The file is appended to and stays open until exit.
+func openLog(dir, name string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("log folder: %w", err)
+	}
+	f, err := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return fmt.Errorf("log file: %w", err)
+	}
+	w := io.MultiWriter(os.Stderr, f)
+	log.SetOutput(w)
+	log.SetFlags(log.LstdFlags)
+	proc.Log = w
+	log.Printf("---- %s %s, logging to %s", filepath.Base(os.Args[0]), version, f.Name())
+	return nil
 }
 
 // workerID is generated once and kept, so the host sees the same worker

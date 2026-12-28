@@ -37,7 +37,8 @@ type Message struct {
 	MaxMem   uint64       `json:"max_mem,omitempty"`  // bytes offered to the pool, 0 = no limit
 	Info     *device.Info `json:"info,omitempty"`
 
-	// Set on MsgReject.
+	// On MsgReject: why the host refused. On MsgInfo with status "failed":
+	// why the worker stopped.
 	Reason string `json:"reason,omitempty"`
 }
 

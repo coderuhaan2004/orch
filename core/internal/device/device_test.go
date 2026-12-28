@@ -42,6 +42,13 @@ func TestParseDevices(t *testing.T) {
 			want: []Device{{Name: "Metal", Desc: "Apple M2", MemTotal: 16384 * MiB, MemFree: 12000 * MiB}},
 		},
 		{
+			name: "RPC server list, CPU left out",
+			out: "error: unknown device: orch-list-devices\navailable devices:\n" +
+				"  Vulkan0: Intel(R) UHD Graphics (ICL GT1) (5334 MiB, 2690 MiB free)\n" +
+				"  CPU: Intel(R) Core(TM) i5-1035G1 CPU @ 1.00GHz (7112 MiB, 7112 MiB free)\n",
+			want: []Device{{Name: "Vulkan0", Desc: "Intel(R) UHD Graphics (ICL GT1)", MemTotal: 5334 * MiB, MemFree: 2690 * MiB}},
+		},
+		{
 			name: "windows line endings",
 			out:  "Available devices:\r\n  CUDA0: NVIDIA GeForce RTX 4070 (12282 MiB, 10900 MiB free)\r\n",
 			want: []Device{{Name: "CUDA0", Desc: "NVIDIA GeForce RTX 4070", MemTotal: 12282 * MiB, MemFree: 10900 * MiB}},

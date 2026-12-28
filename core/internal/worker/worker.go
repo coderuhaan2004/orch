@@ -3,9 +3,8 @@ package worker
 import (
 	"context"
 	"fmt"
+	"io"
 	"log"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,14 +25,15 @@ const (
 // Config is everything a worker needs. The last group is what the CLI/GUI
 // asks the worker's user; zero values mean "no limit" or "rpc-server default".
 type Config struct {
-	ID       string
-	Name     string
-	Cluster  string
-	LlamaDir string            // root of the llama.cpp builds, one folder per tag
-	Backend  string            // user choice from llama.Backends, "" = pick from GPU drivers
-	Bench    device.Benchmarks // cached at setup
-	HostAddr string            // where beacons go, default "255.255.255.255:7701"
-	RPCPort  int               // default 50052
+	ID         string
+	Name       string
+	Cluster    string
+	LlamaDir   string            // root of the llama.cpp builds, one folder per tag
+	Backend    string            // user choice from llama.Backends, "" = pick from GPU drivers
+	Bench      device.Benchmarks // cached at setup
+	BuildBench bool              // also build llama-bench, to benchmark for the split
+	HostAddr   string            // where beacons go, default "255.255.255.255:7701"
+	RPCPort    int               // default 50052
 
 	// User choices.
 	MaxMem  uint64   // bytes offered to the pool (advertised; the host's planner enforces it)
@@ -47,6 +47,7 @@ const (
 	StatusIdle     = "idle"     // waiting for a host
 	StatusBuilding = "building" // building the host's llama.cpp tag
 	StatusBusy     = "busy"     // rpc-server is running
+	StatusFailed   = "failed"   // build or rpc-server failed; Message.Reason says why
 )
 
 type Worker struct {
@@ -58,6 +59,7 @@ type Worker struct {
 	status string
 	tag    string // llama.cpp tag built, "" = none yet
 	binDir string // its build/bin, "" = none yet
+	reason string // why it failed, sent with StatusFailed
 }
 
 // RunWorker sends beacons, waits for the host to allow it, builds the host's
@@ -74,8 +76,8 @@ func RunWorker(ctx context.Context, cfg Config) error {
 	// Use the last build for the device probe. Without one, only the CPU is
 	// reported until the host's tag is built.
 	tag, binDir := llama.Current(cfg.LlamaDir), ""
-	if (llama.Build{Root: cfg.LlamaDir, Tag: tag}).Ready() {
-		binDir = llama.Build{Root: cfg.LlamaDir, Tag: tag}.BinDir()
+	if last := (llama.Build{Root: cfg.LlamaDir, Tag: tag, Targets: llama.Targets(false, false)}); last.Ready() {
+		binDir = last.BinDir()
 	} else {
 		tag = ""
 	}
@@ -101,11 +103,23 @@ func RunWorker(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return err
 	}
+	if err := w.serve(ctx, allow); err != nil {
+		if ctx.Err() == nil { // not a Ctrl-C
+			w.reportFailure(err)
+		}
+		return err
+	}
+	return nil
+}
+
+// serve builds the host's tag if needed, then runs rpc-server.
+func (w *Worker) serve(ctx context.Context, allow Message) error {
+	cfg := w.cfg
 
 	// Clone and build only if this tag is not built yet.
 	w.setStatus(StatusBuilding)
-	build := llama.Build{Root: cfg.LlamaDir, Tag: allow.LlamaTag, Backend: cfg.Backend}
-	binDir, err = build.Ensure(ctx)
+	build := llama.Build{Root: cfg.LlamaDir, Tag: allow.LlamaTag, Backend: cfg.Backend, Targets: llama.Targets(false, cfg.BuildBench)}
+	binDir, err := build.Ensure(ctx)
 	if err != nil {
 		return err
 	}
@@ -113,6 +127,22 @@ func RunWorker(ctx context.Context, cfg Config) error {
 	w.tag, w.binDir, w.status = allow.LlamaTag, binDir, StatusBusy
 	w.mu.Unlock()
 	return w.runRPCServer(ctx, binDir)
+}
+
+// reportFailure tells the host why this worker stopped, so the host can log
+// it and stop waiting. UDP can drop a datagram, so it is sent three times.
+func (w *Worker) reportFailure(err error) {
+	reason := err.Error()
+	if len(reason) > 4000 { // keep it in one datagram
+		reason = reason[:4000] + "…"
+	}
+	w.mu.Lock()
+	w.status, w.reason = StatusFailed, reason
+	w.mu.Unlock()
+	for i := 0; i < 3; i++ {
+		w.beacon.Send(w.infoMessage())
+		time.Sleep(200 * time.Millisecond)
+	}
 }
 
 func (w *Worker) setStatus(s string) {
@@ -158,7 +188,11 @@ func (w *Worker) interval() time.Duration {
 
 func (w *Worker) infoMessage() Message {
 	status, tag, _ := w.state()
+	w.mu.Lock()
+	reason := w.reason
+	w.mu.Unlock()
 	return Message{
+		Reason:   reason,
 		Type:     MsgInfo,
 		Interval: int(w.interval().Seconds()),
 		Cluster:  w.cfg.Cluster,
@@ -211,7 +245,9 @@ func (w *Worker) runRPCServer(ctx context.Context, binDir string) error {
 	if w.cfg.Cache {
 		args = append(args, "--cache")
 	}
-	cmd := proc.Command(ctx, filepath.Join(binDir, llama.RPCServer), args...)
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	return cmd.Run()
+	cmd := proc.Command(ctx, llama.Bin(binDir, llama.RPCServer), args...)
+	var tail proc.Tail
+	out := io.MultiWriter(proc.Log, &tail)
+	cmd.Stdout, cmd.Stderr = out, out
+	return tail.Wrap(cmd.Run())
 }

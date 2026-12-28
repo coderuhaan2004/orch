@@ -19,7 +19,7 @@ chmod 0755 "$tmp" # apt reads local .deb files as its _apt user
 trap 'rm -rf "$tmp"' EXIT
 
 # --reinstall: replace an installed orch of the same version too.
-# Termux: the .deb, so apt also installs git, cmake, clang and make.
+# Termux: the .deb, so apt also installs git, cmake, clang, make and python.
 case "${PREFIX:-}" in
 *com.termux*)
 	say "Termux: installing orch-android-arm64.deb"
@@ -38,7 +38,7 @@ aarch64 | arm64) arch=arm64 ;;
 *) echo "unsupported CPU: $(uname -m)" >&2; exit 1 ;;
 esac
 
-# Debian, Ubuntu: the .deb, so apt also installs git, cmake and a compiler.
+# Debian, Ubuntu: the .deb, so apt also installs git, cmake, a compiler and python3.
 if [ "$os" = linux ] && command -v apt-get >/dev/null 2>&1; then
 	say "Debian/Ubuntu: installing orch-linux-$arch.deb"
 	curl -fsSL "$REL/orch-linux-$arch.deb" -o "$tmp/orch.deb"
@@ -59,4 +59,4 @@ say "Installing orch-$os-$arch into $dir"
 curl -fsSL "$REL/orch-$os-$arch" -o "$tmp/orch"
 chmod 0755 "$tmp/orch"
 if [ -w "$dir" ]; then mv "$tmp/orch" "$dir/orch"; else sudo_ mv "$tmp/orch" "$dir/orch"; fi
-say "Installed $dir/orch. llama.cpp also needs git, cmake and a C++ compiler (macOS: xcode-select --install && brew install cmake)."
+say "Installed $dir/orch. llama.cpp also needs git, cmake, a C++ compiler and Python 3 (macOS: xcode-select --install && brew install cmake python)."

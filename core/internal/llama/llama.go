@@ -16,27 +16,64 @@ import (
 
 const repoURL = "https://github.com/ggml-org/llama.cpp"
 
-// Binary names of recent llama.cpp releases.
+// DefaultTag is the llama.cpp release every device builds unless the user
+// pins another. From b6615 on, the Vulkan backend uses buffer device
+// addresses: GPUs whose driver is only Vulkan 1.1 (e.g. Mali-G68) report the
+// feature but have no vkGetBufferDeviceAddress, and the RPC server crashes on
+// its first GPU buffer. b6613 is the last release without it, so it works on
+// almost every Vulkan device.
+const DefaultTag = "b6613"
+
+// Binary names.
 const (
-	RPCServer   = "ggml-rpc-server"
+	RPCServer   = "rpc-server"
 	LlamaServer = "llama-server"
 	LlamaBench  = "llama-bench"
 )
 
-// targets are the only binaries Orch needs.
-var targets = []string{RPCServer, LlamaServer, LlamaBench}
+// rpcServerNew is the RPC server's name in newer releases.
+const rpcServerNew = "ggml-rpc-server"
+
+// Bin returns the path of a built binary. The RPC server is found under
+// either of its names.
+func Bin(binDir, name string) string {
+	if name == RPCServer {
+		if _, err := os.Stat(filepath.Join(binDir, exe(rpcServerNew))); err == nil {
+			return filepath.Join(binDir, rpcServerNew)
+		}
+	}
+	return filepath.Join(binDir, name)
+}
+
+// Targets returns the binaries a device builds. A worker only needs
+// the RPC server (it links nothing but ggml); the host only llama-server.
+// llama-bench is added only when the device will benchmark.
+func Targets(host, bench bool) []string {
+	t := []string{RPCServer}
+	if host {
+		t = []string{LlamaServer}
+	}
+	if bench {
+		t = append(t, LlamaBench)
+	}
+	return t
+}
 
 // Build is one pinned llama.cpp build. Each tag lives in its own folder,
 // so it is cloned and built only once:
 //
 //	<Root>/<Tag>/             git clone --branch <Tag>
-//	<Root>/<Tag>/build/bin/   ggml-rpc-server, llama-server, llama-bench
+//	<Root>/<Tag>/build/bin/   the Targets
 //	<Root>/current            the last tag built
+//
+// A target missing from an existing build is added to it, without cloning
+// again.
 type Build struct {
 	Root    string    // e.g. ~/.local/share/orch/llama.cpp
 	Tag     string    // a llama.cpp release tag, e.g. "b13719"; every device uses the same one
 	Backend string    // one of Backends, chosen by the user; "" = pick from the GPU drivers
-	Log     io.Writer // output of git and cmake; nil = os.Stdout
+	Targets []string  // binaries to build, from Targets()
+	Log     io.Writer // output of git and cmake; nil = proc.Log
 }
 
 func (b Build) SrcDir() string { return filepath.Join(b.Root, b.Tag) }
@@ -52,11 +89,11 @@ func (b Build) BinDir() string {
 
 // Ready reports whether every target of this tag is already built.
 func (b Build) Ready() bool {
-	if b.Tag == "" {
+	if b.Tag == "" || len(b.Targets) == 0 {
 		return false
 	}
-	for _, t := range targets {
-		if _, err := os.Stat(filepath.Join(b.BinDir(), exe(t))); err != nil {
+	for _, t := range b.Targets {
+		if _, err := os.Stat(exe(Bin(b.BinDir(), t))); err != nil {
 			return false
 		}
 	}
@@ -69,11 +106,14 @@ func (b Build) Ensure(ctx context.Context) (string, error) {
 	if b.Tag == "" {
 		return "", fmt.Errorf("no llama.cpp tag given")
 	}
+	if len(b.Targets) == 0 {
+		return "", fmt.Errorf("no llama.cpp targets given")
+	}
 	if b.Ready() {
 		return b.BinDir(), b.setCurrent()
 	}
 	if b.Log == nil {
-		b.Log = os.Stdout
+		b.Log = proc.Log
 	}
 	src := b.SrcDir()
 
@@ -105,7 +145,7 @@ func (b Build) Ensure(ctx context.Context) (string, error) {
 	if err := b.run(ctx, src, "cmake", configure...); err != nil {
 		return "", fmt.Errorf("cmake configure: %w\n\n%s", err, Help(sys.OS, backend))
 	}
-	build := append([]string{"--build", "build", "--config", "Release", "-j", strconv.Itoa(runtime.NumCPU()), "--target"}, targets...)
+	build := append([]string{"--build", "build", "--config", "Release", "-j", strconv.Itoa(runtime.NumCPU()), "--target"}, b.cmakeTargets()...)
 	if err := b.run(ctx, src, "cmake", build...); err != nil {
 		return "", fmt.Errorf("cmake build: %w\n\n%s", err, Help(sys.OS, backend))
 	}
@@ -115,32 +155,18 @@ func (b Build) Ensure(ctx context.Context) (string, error) {
 	return b.BinDir(), b.setCurrent()
 }
 
-// LatestTag asks GitHub for the newest release tag ("b<number>").
-// It only lists tags, nothing is downloaded.
-func LatestTag(ctx context.Context) (string, error) {
-	out, err := proc.Command(ctx, "git", "ls-remote", "--tags", "--refs", repoURL).Output()
-	if err != nil {
-		return "", fmt.Errorf("list llama.cpp releases: %w", err)
-	}
-	return latestTag(string(out))
-}
-
-// latestTag picks the highest "refs/tags/b<number>" in git ls-remote output.
-func latestTag(out string) (string, error) {
-	best := -1
-	for _, line := range strings.Split(out, "\n") {
-		_, ref, ok := strings.Cut(line, "refs/tags/b")
-		if !ok {
-			continue
+// cmakeTargets names the targets as this tag's source does.
+func (b Build) cmakeTargets() []string {
+	data, _ := os.ReadFile(filepath.Join(b.SrcDir(), "tools", "rpc", "CMakeLists.txt"))
+	renamed := strings.Contains(string(data), rpcServerNew)
+	var t []string
+	for _, name := range b.Targets {
+		if name == RPCServer && renamed {
+			name = rpcServerNew
 		}
-		if n, err := strconv.Atoi(strings.TrimSpace(ref)); err == nil && n > best {
-			best = n
-		}
+		t = append(t, name)
 	}
-	if best < 0 {
-		return "", fmt.Errorf("no llama.cpp release tag found")
-	}
-	return "b" + strconv.Itoa(best), nil
+	return t
 }
 
 // Current returns the last tag built under root, or "" if none.
@@ -167,6 +193,8 @@ func (b Build) run(ctx context.Context, dir, bin string, args ...string) error {
 	fmt.Fprintf(b.Log, "$ %s %s\n", bin, strings.Join(args, " "))
 	cmd := proc.Command(ctx, bin, args...)
 	cmd.Dir = dir
-	cmd.Stdout, cmd.Stderr = b.Log, b.Log
-	return cmd.Run()
+	var tail proc.Tail
+	out := io.MultiWriter(b.Log, &tail)
+	cmd.Stdout, cmd.Stderr = out, out
+	return tail.Wrap(cmd.Run())
 }

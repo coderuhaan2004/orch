@@ -31,7 +31,7 @@ type fake struct {
 func (f *fake) Status() host.Status {
 	return host.Status{Cluster: "home", LlamaTag: "b13719", Built: true}
 }
-func (f *fake) BuildLlama(ctx context.Context, tag, backend string) error {
+func (f *fake) BuildLlama(ctx context.Context, tag, backend string, bench bool) error {
 	<-f.release
 	return nil
 }

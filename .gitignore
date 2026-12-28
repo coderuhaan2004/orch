@@ -36,3 +36,6 @@ go.work.sum
 
 # Build output
 dist/
+
+# Logs from orch daemon / orch worker
+logs/

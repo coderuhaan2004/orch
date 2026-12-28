@@ -182,6 +182,9 @@ func args(cfg Config, sel Selection, members []Member) []string {
 		}
 		a = append(a, "--rpc", strings.Join(addrs, ","))
 	}
+	if dev := deviceList(cfg.Devices, members); dev != "" {
+		a = append(a, "--device", dev)
+	}
 	if len(cfg.TensorSplit) > 0 {
 		vals := make([]string, len(cfg.TensorSplit))
 		for i, v := range cfg.TensorSplit {
@@ -193,6 +196,31 @@ func args(cfg Config, sel Selection, members []Member) []string {
 		a = append(a, "--ctx-size", strconv.Itoa(sel.CtxSize))
 	}
 	return append(a, sel.ExtraArgs...)
+}
+
+// deviceList names cfg.Devices for llama-server --device, in the same order
+// as the tensor split. Without it llama.cpp leaves out the host's integrated
+// GPU whenever another device exists, and an RPC server counts as one.
+// A worker is one device, "RPC[<addr>]"; "" if a worker has several.
+func deviceList(devs []Device, members []Member) string {
+	addr := map[string]string{}
+	for _, m := range members {
+		addr[m.ID] = m.Addr
+	}
+	seen := map[string]bool{}
+	var names []string
+	for _, d := range devs {
+		if d.Member == "" {
+			names = append(names, d.Name)
+			continue
+		}
+		if seen[d.Member] {
+			return ""
+		}
+		seen[d.Member] = true
+		names = append(names, "RPC["+addr[d.Member]+"]")
+	}
+	return strings.Join(names, ",")
 }
 
 // State returns the current state and, for StateError, why.
@@ -216,7 +244,7 @@ func (c *Cluster) Start(ctx context.Context) error {
 		return errors.New("cluster is already started")
 	}
 	cmd := proc.Command(context.Background(), filepath.Join(c.Config.BinDir, "llama-server"), args(c.Config, c.Selection, c.Members)...)
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	cmd.Stdout = proc.Log
 	if err := cmd.Start(); err != nil {
 		c.state, c.err = StateError, err
 		c.mu.Unlock()

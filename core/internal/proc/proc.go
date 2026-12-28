@@ -14,6 +14,8 @@ package proc
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"runtime"
@@ -22,15 +24,23 @@ import (
 	"sync"
 )
 
-// Command is exec.CommandContext that also works in Termux.
+// Log receives the stderr of every program started with Command, and the
+// stdout of the long-running ones (builds, servers). The orch command sets
+// it to the terminal plus the log file.
+var Log io.Writer = os.Stderr
+
+// Command is exec.CommandContext that also works in Termux. Its stderr goes
+// to Log, so failures are in the log file.
 func Command(ctx context.Context, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
 	if runtime.GOOS == "android" && needsLinker() {
 		if path, err := exec.LookPath(name); err == nil && strings.HasPrefix(path, "/data/") {
 			argv := append(viaLinker(path, linker()), args...)
-			return exec.CommandContext(ctx, argv[0], argv[1:]...)
+			cmd = exec.CommandContext(ctx, argv[0], argv[1:]...)
 		}
 	}
-	return exec.CommandContext(ctx, name, args...)
+	cmd.Stderr = Log
+	return cmd
 }
 
 // viaLinker is the start of the command line that runs path through the
@@ -83,4 +93,39 @@ func needsLinker() bool {
 		}
 	})
 	return sdk == 0 || sdk >= 29
+}
+
+// Tail keeps the last part of what is written to it, so an error can carry
+// the program's last lines ("fatal: ...") and not only "exit status 1".
+type Tail struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+const tailSize = 1500
+
+func (t *Tail) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.buf = append(t.buf, p...)
+	if len(t.buf) > tailSize {
+		t.buf = t.buf[len(t.buf)-tailSize:]
+	}
+	return len(p), nil
+}
+
+// Wrap adds the last lines to err, or returns err as is when there are none.
+func (t *Tail) Wrap(err error) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	s := strings.TrimSpace(string(t.buf))
+	if err == nil || s == "" {
+		return err
+	}
+	if len(t.buf) == tailSize { // cut at a line start
+		if i := strings.IndexByte(s, '\n'); i >= 0 {
+			s = s[i+1:]
+		}
+	}
+	return fmt.Errorf("%w:\n%s", err, s)
 }

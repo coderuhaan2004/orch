@@ -10,12 +10,12 @@ import (
 
 // A tag that is already built is reused: no git or cmake is run.
 func TestEnsureReusesBuild(t *testing.T) {
-	b := Build{Root: t.TempDir(), Tag: "b1234"}
+	b := Build{Root: t.TempDir(), Tag: "b1234", Targets: Targets(false, false)}
 	if b.Ready() {
 		t.Fatal("empty root must not be ready")
 	}
 	os.MkdirAll(b.BinDir(), 0o755)
-	for _, tg := range targets {
+	for _, tg := range b.Targets {
 		os.WriteFile(filepath.Join(b.BinDir(), exe(tg)), nil, 0o755)
 	}
 
@@ -39,7 +39,7 @@ func TestCurrentEmpty(t *testing.T) {
 }
 
 func TestCmakeFlags(t *testing.T) {
-	base := []string{"-DGGML_RPC=ON", "-DLLAMA_OPENSSL=OFF"}
+	base := []string{"-DGGML_RPC=ON", "-DLLAMA_CURL=OFF", "-DLLAMA_OPENSSL=OFF"}
 	tests := []struct {
 		os, backend string
 		want        []string // nil = must fail
@@ -88,12 +88,54 @@ func TestChooseBackend(t *testing.T) {
 	}
 }
 
-func TestLatestTag(t *testing.T) {
-	out := "aaa\trefs/tags/b999\nbbb\trefs/tags/b13719\nccc\trefs/tags/b1000\nddd\trefs/tags/gguf-v0.4.0\n"
-	if got, err := latestTag(out); err != nil || got != "b13719" {
-		t.Errorf("got %q %v, want b13719", got, err)
+func TestTargets(t *testing.T) {
+	for _, c := range []struct {
+		host, bench bool
+		want        []string
+	}{
+		{false, false, []string{RPCServer}},
+		{true, false, []string{LlamaServer}},
+		{false, true, []string{RPCServer, LlamaBench}},
+		{true, true, []string{LlamaServer, LlamaBench}},
+	} {
+		if got := Targets(c.host, c.bench); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("Targets(%v, %v) = %v, want %v", c.host, c.bench, got, c.want)
+		}
 	}
-	if _, err := latestTag(""); err == nil {
-		t.Error("expected an error with no tags")
+}
+
+// A build with only the RPC server is not ready for a host or for benchmarks.
+func TestReadyNeedsEveryTarget(t *testing.T) {
+	root := t.TempDir()
+	w := Build{Root: root, Tag: "b1", Targets: Targets(false, false)}
+	os.MkdirAll(w.BinDir(), 0o755)
+	os.WriteFile(filepath.Join(w.BinDir(), exe(RPCServer)), nil, 0o755)
+	if !w.Ready() {
+		t.Fatal("worker build must be ready")
+	}
+	for _, ts := range [][]string{Targets(true, false), Targets(false, true), nil} {
+		if (Build{Root: root, Tag: "b1", Targets: ts}).Ready() {
+			t.Errorf("targets %v must not be ready", ts)
+		}
+	}
+}
+
+// Newer releases name the RPC server ggml-rpc-server; both are found.
+func TestRPCServerNames(t *testing.T) {
+	for _, name := range []string{RPCServer, rpcServerNew} {
+		b := Build{Root: t.TempDir(), Tag: "b1", Targets: Targets(false, false)}
+		os.MkdirAll(filepath.Join(b.SrcDir(), "tools", "rpc"), 0o755)
+		os.WriteFile(filepath.Join(b.SrcDir(), "tools", "rpc", "CMakeLists.txt"), []byte("set(TARGET "+name+")\n"), 0o644)
+		if got := b.cmakeTargets(); !reflect.DeepEqual(got, []string{name}) {
+			t.Errorf("cmake targets = %v, want [%s]", got, name)
+		}
+		os.MkdirAll(b.BinDir(), 0o755)
+		os.WriteFile(filepath.Join(b.BinDir(), exe(name)), nil, 0o755)
+		if !b.Ready() {
+			t.Errorf("%s build must be ready", name)
+		}
+		if got := Bin(b.BinDir(), RPCServer); got != filepath.Join(b.BinDir(), name) {
+			t.Errorf("Bin = %s, want %s", got, name)
+		}
 	}
 }

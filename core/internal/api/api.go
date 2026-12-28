@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"sync"
 	"time"
@@ -19,7 +20,7 @@ import (
 // Engine is the part of the host the API needs. *host.Host implements it.
 type Engine interface {
 	Status() host.Status
-	BuildLlama(ctx context.Context, tag, backend string) error
+	BuildLlama(ctx context.Context, tag, backend string, bench bool) error
 	Workers() []host.Peer
 	Models() ([]host.Model, error)
 	CreateCluster(ctx context.Context, sel cluster.Selection) (*cluster.Cluster, error)
@@ -108,16 +109,17 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, StatusView{Status: s.engine.Status(), Build: s.build.get()})
 }
 
-// POST /v1/llama/build {"tag": "", "backend": ""}: "" = latest / configured.
+// POST /v1/llama/build {"tag": "", "backend": "", "bench": false}: "" = llama.DefaultTag / configured.
 func (s *Server) buildLlama(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Tag     string `json:"tag"`
 		Backend string `json:"backend"`
+		Bench   bool   `json:"bench"` // also build llama-bench
 	}
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if !s.build.run(s.ctx, func(ctx context.Context) error { return s.engine.BuildLlama(ctx, req.Tag, req.Backend) }) {
+	if !s.build.run(s.ctx, "llama.cpp build", func(ctx context.Context) error { return s.engine.BuildLlama(ctx, req.Tag, req.Backend, req.Bench) }) {
 		writeError(w, http.StatusConflict, "busy", "a build is already running")
 		return
 	}
@@ -184,7 +186,7 @@ func (s *Server) startCluster(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "busy", "the cluster is already "+string(st))
 		return
 	}
-	if !s.start.run(s.ctx, s.engine.StartCluster) {
+	if !s.start.run(s.ctx, "cluster start", s.engine.StartCluster) {
 		writeError(w, http.StatusConflict, "busy", "the cluster is already starting")
 		return
 	}
@@ -233,8 +235,9 @@ type job struct {
 	cancel context.CancelFunc
 }
 
-// run starts f in the background unless it is already running.
-func (j *job) run(parent context.Context, f func(context.Context) error) bool {
+// run starts f in the background unless it is already running. A failure
+// is logged under name.
+func (j *job) run(parent context.Context, name string, f func(context.Context) error) bool {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.state.Running {
@@ -245,6 +248,9 @@ func (j *job) run(parent context.Context, f func(context.Context) error) bool {
 	go func() {
 		err := f(ctx)
 		cancel()
+		if err != nil && !errors.Is(err, context.Canceled) {
+			log.Printf("%s failed: %v", name, err)
+		}
 		j.mu.Lock()
 		j.state = Job{}
 		if err != nil {
@@ -286,7 +292,11 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
-// Errors use the same form as device.Handler.
+// Errors use the same form as device.Handler. They are logged, except
+// "not found" and "busy", which clients get while polling.
 func writeError(w http.ResponseWriter, status int, code, msg string) {
+	if status != http.StatusNotFound && status != http.StatusConflict {
+		log.Printf("api: %d %s: %s", status, code, msg)
+	}
 	writeJSON(w, status, map[string]any{"error": map[string]string{"code": code, "message": msg}})
 }

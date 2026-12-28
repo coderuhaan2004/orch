@@ -57,8 +57,8 @@ func hasVulkanDriver(goos string) bool {
 
 // cmakeFlags are the configure flags for one OS and backend.
 func cmakeFlags(goos, backend string) ([]string, error) {
-	// OpenSSL is only for downloading models over HTTPS, which Orch never does.
-	f := []string{"-DGGML_RPC=ON", "-DLLAMA_OPENSSL=OFF"}
+	// curl and OpenSSL are only for downloading models, which Orch never does.
+	f := []string{"-DGGML_RPC=ON", "-DLLAMA_CURL=OFF", "-DLLAMA_OPENSSL=OFF"}
 	switch backend {
 	case "cuda":
 		if goos != "linux" && goos != "windows" {
@@ -106,13 +106,13 @@ func gpuHelp(goos string) string {
 }
 
 var help = map[string]string{
-	"cpu": `Install git, cmake and a C++ compiler:
-  Debian/Ubuntu: sudo apt install git cmake build-essential
-  Fedora:        sudo dnf install git cmake gcc-c++
-  macOS:         xcode-select --install && brew install cmake
-  Windows:       winget install Git.Git Kitware.CMake Microsoft.VisualStudio.2022.BuildTools
+	"cpu": `Install git, cmake, a C++ compiler and Python 3:
+  Debian/Ubuntu: sudo apt install git cmake build-essential python3
+  Fedora:        sudo dnf install git cmake gcc-c++ python3
+  macOS:         xcode-select --install && brew install cmake python
+  Windows:       winget install Git.Git Kitware.CMake Python.Python.3.12 Microsoft.VisualStudio.2022.BuildTools
                  (in the installer, select "Desktop development with C++")
-  Termux:        pkg install git cmake clang`,
+  Termux:        pkg install git cmake clang make python`,
 
 	"linux/cuda": `1. Install the NVIDIA driver and reboot. Check: nvidia-smi
      Ubuntu: sudo ubuntu-drivers install

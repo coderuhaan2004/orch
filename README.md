@@ -20,7 +20,21 @@ Or download from the [latest release](https://github.com/coderuhaan2004/orch/rel
 | macOS | `orch-darwin-arm64` (Apple silicon), `orch-darwin-amd64` (Intel) | `chmod +x` and put it on your `PATH` |
 | Windows | `orch-windows-amd64.exe`, `orch-windows-arm64.exe` | run it from PowerShell |
 
-orch builds llama.cpp on each device for its own GPU, so each device needs `git`, `cmake` and a C++ compiler. The `.deb` packages install them; elsewhere, `orch build` tells you what is missing.
+orch builds llama.cpp on each device for its own GPU, so each device needs `git`, `cmake`, a C++ compiler and Python 3. The `.deb` packages install them; elsewhere, install them first:
+
+| System | Command |
+|---|---|
+| Debian / Ubuntu | `sudo apt install git cmake build-essential python3` |
+| Fedora | `sudo dnf install git cmake gcc-c++ python3` |
+| macOS | `xcode-select --install && brew install cmake python` |
+| Windows | `winget install Git.Git Kitware.CMake Python.Python.3.12 Microsoft.VisualStudio.2022.BuildTools` (select "Desktop development with C++") |
+| Termux | `pkg install git cmake clang make python` |
+
+If a build fails, `orch` adds what to install for your GPU to the error.
+
+## Logs
+
+`orch daemon` and `orch worker` write everything, including the output of `git`, `cmake`, `ggml-rpc-server` and `llama-server`, to the terminal and to `logs/orch-daemon.log` or `logs/orch-worker.log` in the folder they are started from (`--log-dir` to change it). When a worker fails, it also sends the error to the host, which logs it and stops `orch start` with it.
 
 ## Use
 

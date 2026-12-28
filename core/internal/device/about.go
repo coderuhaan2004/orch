@@ -66,9 +66,9 @@ func GetInfo(ctx context.Context, binDir, benchModel string) (Info, error) {
 	return info, nil
 }
 
-// ListDevices runs `llama-server --list-devices` and parses its output.
-// llama.cpp leaves the CPU out of that list, so when no GPU is found the CPU
-// is added with system RAM (this is what rpc-server falls back to).
+// ListDevices lists the GPUs that llama.cpp in binDir can use. When there
+// is none, the CPU is returned with system RAM (this is what rpc-server
+// falls back to).
 //
 // binDir == "" means llama.cpp is not built yet: only the CPU is returned.
 func ListDevices(ctx context.Context, binDir string) ([]Device, error) {
@@ -78,9 +78,9 @@ func ListDevices(ctx context.Context, binDir string) ([]Device, error) {
 		}
 		return nil, nil
 	}
-	out, err := proc.Command(ctx, filepath.Join(binDir, "llama-server"), "--list-devices").Output()
+	out, err := listOutput(ctx, binDir)
 	if err != nil {
-		return nil, fmt.Errorf("llama-server --list-devices: %w", err)
+		return nil, err
 	}
 	devs := parseDevices(out)
 	if len(devs) == 0 {
@@ -91,6 +91,35 @@ func ListDevices(ctx context.Context, binDir string) ([]Device, error) {
 	return devs, nil
 }
 
+// listOutput prints the device list. The host has llama-server, which has
+// --list-devices. A worker builds only the RPC server (rpc-server, or
+// ggml-rpc-server in newer releases): it has no such flag, but prints the
+// same list, CPU included, when asked for a device that does not exist, and
+// then exits with 1.
+func listOutput(ctx context.Context, binDir string) ([]byte, error) {
+	name, args := "llama-server", []string{"--list-devices"}
+	for _, rpc := range []string{"rpc-server", "ggml-rpc-server"} {
+		if _, err := os.Stat(filepath.Join(binDir, exe(name))); err == nil {
+			break
+		}
+		name, args = rpc, []string{"--device", "orch-list-devices"}
+	}
+	cmd := proc.Command(ctx, filepath.Join(binDir, name), args...)
+	cmd.Stderr = nil // backend start-up chatter, not wanted in the log on every beacon
+	out, err := cmd.Output()
+	if err != nil && (name == "llama-server" || len(parseDevices(out)) == 0) {
+		return nil, fmt.Errorf("%s: list devices: %w", name, err)
+	}
+	return out, nil
+}
+
+func exe(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".exe"
+	}
+	return name
+}
+
 // "  Vulkan0: Intel(R) UHD Graphics (ICL GT1) (5334 MiB, 2105 MiB free)"
 var deviceLine = regexp.MustCompile(`^\s*(\S+): (.*) \((\d+) MiB, (\d+) MiB free\)\s*$`)
 
@@ -99,7 +128,7 @@ func parseDevices(out []byte) []Device {
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	for sc.Scan() {
 		m := deviceLine.FindStringSubmatch(sc.Text())
-		if m == nil {
+		if m == nil || m[1] == "CPU" { // only the RPC server lists the CPU; it is added from RAM instead
 			continue
 		}
 		total, _ := strconv.ParseUint(m[3], 10, 64)

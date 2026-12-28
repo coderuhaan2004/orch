@@ -18,7 +18,7 @@ All bodies are JSON. Errors: `{"error": {"code": "...", "message": "..."}}`.
 | Method | Path | Body | Returns |
 |---|---|---|---|
 | `GET` | `/v1/status` | | Cluster name, `llama_tag`, `built`, `backend`, `backends`, `build` job |
-| `POST` | `/v1/llama/build` | `{"tag": "", "backend": ""}` | `202` + job. `tag` "" = latest release, `backend` "" = configured / from GPU drivers |
+| `POST` | `/v1/llama/build` | `{"tag": "", "backend": "", "bench": false}` | `202` + job. `tag` "" = the pinned default (b6613, the last release that runs on Vulkan 1.1 GPUs), `backend` "" = configured / from GPU drivers, `bench` also builds `llama-bench`. The host builds only `llama-server` |
 | `GET` | `/v1/workers` | | Live workers: `id`, `name`, `addr`, `status`, `llama_tag`, `max_mem`, `info`, `last_seen` |
 | `GET` | `/v1/models` | | GGUF files in the models folder: `name`, `size` |
 | `POST` | `/v1/cluster` | Selection | `201` + cluster. Plans only: devices and tensor split |

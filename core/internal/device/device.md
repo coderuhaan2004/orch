@@ -6,7 +6,7 @@
 
 ### Implementation
 1. Capabilities: `ListDevices(ctx, binDir)`
-    - Runs `<binDir>/llama-server --list-devices` and parses each line
+    - Runs `<binDir>/llama-server --list-devices` (host) or, when only `ggml-rpc-server` is built (worker), `ggml-rpc-server --device orch-list-devices`, and parses each line
       `Vulkan0: Intel(R) UHD Graphics (ICL GT1) (5334 MiB, 2105 MiB free)`
         - Device name (`Vulkan0`, `CUDA0`, ...)
         - Description

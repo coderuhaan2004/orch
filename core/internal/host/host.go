@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -22,7 +23,7 @@ import (
 // Config is everything the host needs.
 type Config struct {
 	Cluster    string // cluster name, workers with another name are ignored
-	LlamaTag   string // pinned llama.cpp tag, sent to every worker; "" = last built, else latest
+	LlamaTag   string // pinned llama.cpp tag, sent to every worker; "" = llama.DefaultTag
 	LlamaDir   string // root of the llama.cpp builds, one folder per tag
 	Backend    string // user choice from llama.Backends, "" = pick from GPU drivers
 	ModelsDir  string // where Selection.Model is looked up
@@ -74,9 +75,9 @@ func New(cfg Config) (*Host, error) {
 	}
 	h := &Host{cfg: cfg, beacon: b, peers: map[string]Peer{}, tag: cfg.LlamaTag}
 	if h.tag == "" {
-		h.tag = llama.Current(cfg.LlamaDir)
+		h.tag = llama.DefaultTag
 	}
-	if build := (llama.Build{Root: cfg.LlamaDir, Tag: h.tag}); build.Ready() {
+	if build := (llama.Build{Root: cfg.LlamaDir, Tag: h.tag, Targets: llama.Targets(true, false)}); build.Ready() {
 		h.binDir = build.BinDir()
 	}
 	return h, nil
@@ -107,25 +108,22 @@ func (h *Host) Status() Status {
 func (h *Host) Built() bool { return h.Status().Built }
 
 // BuildLlama clones and builds a tag and makes it the one sent to workers.
-// tag "" means the latest llama.cpp release; backend "" means the configured
-// one. A tag already built is not cloned or built again.
-func (h *Host) BuildLlama(ctx context.Context, tag, backend string) error {
+// tag "" means llama.DefaultTag; backend "" means the configured
+// one. bench also builds llama-bench. The host builds only llama-server;
+// a tag already built is not cloned or built again.
+func (h *Host) BuildLlama(ctx context.Context, tag, backend string, bench bool) error {
 	if c := h.Cluster(); c != nil {
 		if st, _ := c.State(); st == cluster.StateStarting || st == cluster.StateRunning {
 			return errors.New("a cluster is running, stop it first")
 		}
 	}
 	if tag == "" {
-		latest, err := llama.LatestTag(ctx)
-		if err != nil {
-			return err
-		}
-		tag = latest
+		tag = llama.DefaultTag
 	}
 	if backend == "" {
 		backend = h.cfg.Backend
 	}
-	bin, err := llama.Build{Root: h.cfg.LlamaDir, Tag: tag, Backend: backend}.Ensure(ctx)
+	bin, err := llama.Build{Root: h.cfg.LlamaDir, Tag: tag, Backend: backend, Targets: llama.Targets(true, bench)}.Ensure(ctx)
 	if err != nil {
 		return err
 	}
@@ -175,8 +173,12 @@ func (h *Host) Run(ctx context.Context) error {
 			continue
 		}
 		h.mu.Lock()
+		old, seen := h.peers[m.ID]
 		h.peers[m.ID] = Peer{Message: m, Addr: from, LastSeen: time.Now()}
 		h.mu.Unlock()
+		if m.Status == worker.StatusFailed && (!seen || old.Status != worker.StatusFailed) {
+			log.Printf("worker %s (%s, %s) failed:\n%s", m.Name, m.ID, from.IP, m.Reason)
+		}
 	}
 }
 
@@ -291,6 +293,9 @@ func (h *Host) startWorkers(ctx context.Context, members []cluster.Member) error
 			h.mu.Lock()
 			p, ok := h.peers[id]
 			h.mu.Unlock()
+			if ok && p.Status == worker.StatusFailed {
+				return fmt.Errorf("worker %s failed:\n%s", p.Name, p.Reason)
+			}
 			if ok {
 				h.beacon.SendTo(worker.Message{Type: worker.MsgAllow, Cluster: h.cfg.Cluster, LlamaTag: tag}, p.Addr)
 			}

@@ -155,7 +155,7 @@ cache       = true  # pass -c to rpc-server (local tensor cache)
 
 Reports what a device has, in a way that does not depend on the platform. See `core/internal/device/device.md`.
 
-- **Devices and memory:** runs the built `llama-server --list-devices` and parses its output. llama.cpp lists every GPU backend device (CUDA, Vulkan, Metal) with its total and free memory, so Orch needs no vendor-specific code such as nvidia-smi. The list **leaves out the CPU**, so when no GPU is found, Orch adds a `CPU` device with the system RAM from `/proc/meminfo` (Linux and Android). This is the device `rpc-server` falls back to.
+- **Devices and memory:** runs the built `llama-server --list-devices` on the host, or on a worker `ggml-rpc-server --device <unknown>`, which prints the same list (plus the CPU, which Orch skips), and parses the output. llama.cpp lists every GPU backend device (CUDA, Vulkan, Metal) with its total and free memory, so Orch needs no vendor-specific code such as nvidia-smi. The list **leaves out the CPU**, so when no GPU is found, Orch adds a `CPU` device with the system RAM from `/proc/meminfo` (Linux and Android). This is the device `rpc-server` falls back to.
 - **Benchmark score:** at setup, runs `llama-bench -m <ref> -p 128 -n 32 -r 2 -o json` on a small reference GGUF (the same one on every device) and records prompt-processing (`pp`) and generation (`tg`) tokens/s. The result is cached in the state file. `tg` is the main number for weighting layers, because with a layer split the slowest device sets the generation speed.
 
 ```go
@@ -196,7 +196,7 @@ The backend (`cuda`, `vulkan`, ...) is not part of `Info`. It is chosen at setup
 
 Has two parts.
 
-**Build manager.** Clones `llama_tag` and builds only the targets Orch needs (`rpc-server`, `llama-server`, `llama-bench`) with:
+**Build manager.** Clones `llama_tag` and builds only the target each device needs: `ggml-rpc-server` on a worker (it links only ggml), `llama-server` on the host, plus `llama-bench` only when the user asks to benchmark (`--bench`). It uses:
 
 ```
 cmake -B build -DGGML_RPC=ON -DLLAMA_CURL=OFF <backend flags>

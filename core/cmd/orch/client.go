@@ -17,6 +17,7 @@ import (
 	"api"
 	"cluster"
 	"host"
+	"llama"
 )
 
 // client calls the daemon's HTTP API.
@@ -64,10 +65,11 @@ func runClient(ctx context.Context, cmd string, args []string) error {
 
 	switch cmd {
 	case "build":
-		tag := fs.String("tag", "", "llama.cpp tag (default: latest release)")
+		tag := fs.String("tag", "", "llama.cpp tag (default: "+llama.DefaultTag+")")
 		backend := fs.String("backend", "", "cpu | cuda | vulkan | metal (default: configured, else from GPU drivers)")
+		bench := fs.Bool("bench", false, "also build llama-bench, to benchmark for the split")
 		fs.Parse(args)
-		return build(ctx, client{base}, *tag, *backend)
+		return build(ctx, client{base}, *tag, *backend, *bench)
 	case "create":
 		model := fs.String("model", "", "GGUF file name (see orch models)")
 		workers := fs.String("workers", "", "worker IDs or names, comma separated")
@@ -130,8 +132,8 @@ func status(ctx context.Context, c client) error {
 
 // build starts the build and waits for it. The daemon prints the git and
 // cmake output in its own terminal.
-func build(ctx context.Context, c client, tag, backend string) error {
-	req := map[string]string{"tag": tag, "backend": backend}
+func build(ctx context.Context, c client, tag, backend string, bench bool) error {
+	req := map[string]any{"tag": tag, "backend": backend, "bench": bench}
 	if err := c.do(ctx, "POST", "/v1/llama/build", req, nil); err != nil {
 		return err
 	}

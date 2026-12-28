@@ -78,3 +78,15 @@ func TestArgs(t *testing.T) {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+func TestDeviceList(t *testing.T) {
+	members := []Member{{ID: "w1", Addr: "10.0.0.2:50052"}, {ID: "w2", Addr: "10.0.0.3:50052"}}
+	devs := []Device{{Member: "w1", Name: "Vulkan0"}, {Member: "w2", Name: "CPU"}, {Name: "Vulkan0"}}
+	if got, want := deviceList(devs, members), "RPC[10.0.0.2:50052],RPC[10.0.0.3:50052],Vulkan0"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	two := []Device{{Member: "w1", Name: "CUDA0"}, {Member: "w1", Name: "CUDA1"}}
+	if got := deviceList(two, members); got != "" {
+		t.Errorf("a worker with two devices must give no list, got %q", got)
+	}
+}
